@@ -1914,27 +1914,40 @@ class TripRequestService extends BaseService implements TripRequestServiceInterf
 
     public function findNearestDrivers(string $latitude, string $longitude, string $zoneId, int|string $radius, ?string $vehicleCategoryId = null, ?string $requestType = null, ?string $rideRequestType = null, int|string|null $parcelWeight = null): mixed
     {
-        $attributes = [
-            'latitude' => $latitude,
-            'longitude' => $longitude,
-            'radius' => $radius,
-            'zone_id' => $zoneId,
-        ];
+        $radiusAttempts = array_values(array_unique([
+            (float) $radius,
+            (float) $radius * 2,
+            (float) $radius * 3,
+        ]));
 
-        if ($vehicleCategoryId) {
-            $attributes['vehicle_category_id'] = $vehicleCategoryId;
-        }
-        if ($parcelWeight) {
-            $attributes['parcel_weight_capacity'] = $parcelWeight;
-        }
-        if ($requestType) {
-            $attributes['service'] = $requestType;
+        $driverList = collect();
+        foreach ($radiusAttempts as $currentRadius) {
+            $attributes = [
+                'latitude' => $latitude,
+                'longitude' => $longitude,
+                'radius' => $currentRadius,
+                'zone_id' => $zoneId,
+            ];
+
+            if ($vehicleCategoryId) {
+                $attributes['vehicle_category_id'] = $vehicleCategoryId;
+            }
+            if ($parcelWeight) {
+                $attributes['parcel_weight_capacity'] = $parcelWeight;
+            }
+            if ($requestType) {
+                $attributes['service'] = $requestType;
+            }
+
+            $driverList = $this->userLastLocationRepository->getNearestDrivers($attributes);
+            if ($driverList->isNotEmpty()) {
+                break;
+            }
         }
 
         $maxParcelRequestAcceptLimit = businessConfig(key: 'maximum_parcel_request_accept_limit', settingsType: DRIVER_SETTINGS);
         $maxParcelRequestAcceptLimitStatus = (bool)($maxParcelRequestAcceptLimit?->value['status'] ?? false);
         $maxParcelRequestAcceptLimitCount = (int)($maxParcelRequestAcceptLimit?->value['limit'] ?? 0);
-        $driverList = $this->userLastLocationRepository->getNearestDrivers($attributes);
         $isRegularRide = $requestType === RIDE_REQUEST && $rideRequestType === 'regular';
         $isParcel = $requestType === PARCEL && $maxParcelRequestAcceptLimitStatus;
 

@@ -207,7 +207,7 @@ class TripRequestController extends Controller
             DB::commit();
 
             $search_radius = (double)get_cache('search_radius') ?? 5;
-            $final->ride_request_type != 'scheduled' && ProcessPushNotifications::dispatch(radius: $search_radius, parcelWeight: $request->weight ?? null, trip: $final);
+            $final->ride_request_type != 'scheduled' && ProcessPushNotifications::dispatchAfterResponse(radius: $search_radius, parcelWeight: $request->weight ?? null, trip: $final);
             $trip = new TripRequestResource($final);
 
         } catch (Exception $exception) {
