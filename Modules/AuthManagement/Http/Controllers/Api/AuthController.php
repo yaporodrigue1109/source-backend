@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
+use Kreait\Firebase\Factory;
+use Throwable;
 use Modules\AuthManagement\Http\Controllers\Api\New\Exception;
 use Modules\AuthManagement\Http\Requests\AuthApiRequest;
 use Modules\AuthManagement\Http\Requests\UserRegisterApiRequest;
@@ -71,22 +72,54 @@ class AuthController extends Controller
         $this->driverAccountService = $driverAccountService;
     }
 
+    private function createFirebaseCustomTokenForUser(User $user): ?string
+    {
+        try {
+            $serviceAccountKey = json_decode(
+                businessConfig(key: SERVER_KEY, settingsType: NOTIFICATION_SETTINGS)?->value,
+                true
+            ) ?? [];
+
+            if (empty($serviceAccountKey)) {
+                return null;
+            }
+
+            $auth = (new Factory)
+                ->withServiceAccount($serviceAccountKey)
+                ->createAuth();
+
+            return $auth->createCustomToken(
+                $user->user_type . '_' . $user->id,
+                [
+                    'app_user_id' => (string) $user->id,
+                    'user_type' => (string) $user->user_type,
+                ]
+            )->toString();
+        } catch (Throwable $exception) {
+            return null;
+        }
+    }
+
     public function register(UserRegisterApiRequest $request): JsonResponse
     {
         $route = str_contains($request->route()->getPrefix(), 'customer');
+        $requestedType = $route ? CUSTOMER : DRIVER;
 
-        // If this phone belongs to a permanently deleted account, block signup with a clean message.
+        // If this phone belongs to a permanently deleted account for the requested type, block signup.
         $deletedUser = User::withTrashed()
             ->where('phone', $request->phone)
+            ->where('user_type', $requestedType)
             ->whereNotNull('deleted_at')
             ->first();
         if ($deletedUser) {
             return response()->json(responseFormatter(DEFAULT_USER_REMOVED_401), 401);
         }
 
-        $existingUser = $route
-            ? $this->customerService->findOneBy(criteria: ['phone' => $request->phone])
-            : $this->driverService->findOneBy(criteria: ['phone' => $request->phone]);
+        // Find only user of the requested panel type.
+        $existingUser = User::query()
+            ->where('phone', $request->phone)
+            ->where('user_type', $requestedType)
+            ->first();
 
         if (array_key_exists('referral_code', $request->all()) && $request->referral_code) {
             $referralUser = $route ? $this->customerService->findOneBy(criteria: ['ref_code' => $request->referral_code, 'user_type' => CUSTOMER]) : $this->driverService->findOneBy(criteria: ['ref_code' => $request->referral_code, 'user_type' => DRIVER]);
@@ -117,6 +150,16 @@ class AuthController extends Controller
                 return response()->json(responseFormatter(DEFAULT_EXISTS_203), 409);
             }
             throw $exception;
+        } catch (Throwable $exception) {
+            return response()->json([
+                'response_code' => 'registration_failed_500',
+                'message' => 'Registration failed',
+                'data' => null,
+                'errors' => [[
+                    'error_code' => 'REGISTRATION_EXCEPTION',
+                    'message' => $exception->getMessage(),
+                ]],
+            ], 500);
         }
 
         // Attach categories if provided (expecting categorie_driver_ids as JSON array or array)
@@ -363,7 +406,8 @@ class AuthController extends Controller
     {
       //  return response()->json('je suis rentrer ici',403);
         $validator = Validator::make($request->all(), [
-            'phone_or_email' => 'required'
+                        'phone_or_email' => 'required',
+                        'fcm_token' => 'nullable|string'
         ]);
 
         if ($validator->fails()) {
@@ -389,26 +433,36 @@ class AuthController extends Controller
         }
 
       //  return response()->json( $data,200);
-        // Déterminer si l'utilisateur existe déjà (pour que le client sache s'il doit rediriger vers l'inscription après vérification)
+        // Déterminer si l'utilisateur existe pour le type demandé par la route (customer/driver).
         $route = str_contains($request->route()->getPrefix(), 'customer');
-        $existingUser = $route ? $this->customerService->findOneBy(criteria: ['phone' => $request->phone_or_email]) : $this->driverService->findOneBy(criteria: ['phone' => $request->phone_or_email]);
+        $existingUser = $this->authService->checkClientRoute($request);
         $isNewUser = $existingUser ? false : true;
+        $requestedType = $route ? CUSTOMER : DRIVER;
+        $phoneExistsAnyType = User::query()->where('phone', $request->phone_or_email)->exists();
 
-        // Génère et enregistre l'OTP pour le numéro (ne crée pas d'utilisateur)
-        $generatedOtp = $this->authService->sendOtpToClient($request->phone_or_email);
-
-        // Nettoyer le numéro pour construire le lien WhatsApp (format sans + et sans espaces)
-        $cleaned = preg_replace('/[^0-9]/', '', $request->phone_or_email);
-        if (strpos($cleaned, '225') !== 0) {
-            $cleaned = '225' . ltrim($cleaned, '0');
+        if ($existingUser && $request->filled('fcm_token')) {
+            $this->authService->updateLoginUser(id: $existingUser->id, data: ['fcm_token' => $request->fcm_token]);
         }
 
-        $waUrl = "https://wa.me/" . $cleaned . "?text=" . $generatedOtp;
+        // Génère et enregistre l'OTP pour le numéro (ne crée pas d'utilisateur)
+        $otpResult = $this->authService->sendOtpToClient(
+            $existingUser ?: $request->phone_or_email,
+            null,
+            $request->fcm_token
+        );
+
+        $generatedOtp = is_array($otpResult) ? ($otpResult['otp'] ?? null) : $otpResult;
+        $pushSent = is_array($otpResult) ? (bool)($otpResult['push_sent'] ?? false) : false;
+        $deliveryChannel = is_array($otpResult) ? ($otpResult['delivery_channel'] ?? 'sms') : 'sms';
 
         return response()->json(responseFormatter(DEFAULT_200, [
-            'whatsapp_url' => $waUrl,
             'otp' => env('APP_MODE') == 'live' ? null : $generatedOtp,
-            'is_new_user' => $isNewUser
+            'push_sent' => $pushSent,
+            'delivery_channel' => $deliveryChannel,
+            'is_new_user' => $isNewUser,
+            'auth_flow_action' => $isNewUser ? 'register' : 'login',
+            'requested_user_type' => $requestedType,
+            'phone_exists_with_other_type' => $isNewUser && $phoneExistsAnyType
         ]));
     }
 
@@ -734,9 +788,11 @@ class AuthController extends Controller
             return response()->json(responseFormatter(constant: DEFAULT_400, errors: errorProcessor($validator)), 403);
         }
 
-        // Do NOT create a user here. We only look up an existing user (if any).
-        $route = str_contains($request->route()->getPrefix(), 'customer');
-        $existingUser = $route ? $this->customerService->findOneBy(criteria: ['phone' => $request['phone_or_email']]) : $this->driverService->findOneBy(criteria: ['phone' => $request['phone_or_email']]);
+        // Do NOT create a user here. We only look up an existing user for the requested panel.
+        $isCustomerRoute = str_contains($request->route()->getPrefix(), 'customer');
+        $requestedType = $isCustomerRoute ? CUSTOMER : DRIVER;
+        $existingUser = $this->authService->checkClientRoute($request);
+        $phoneExistsAnyType = User::query()->where('phone', $request['phone_or_email'])->exists();
         $otp = $this->otpVerificationService->findOneBy(criteria: ['phone_or_email' => $request['phone_or_email']]);
 
         if (!$otp) {
@@ -774,10 +830,24 @@ class AuthController extends Controller
                     $userData = ['phone_verified_at' => now()];
                     $this->authService->updateLoginUser(id: $existingUser->id, data: $userData);
                 }
-                return response()->json(responseFormatter(AUTH_LOGIN_200, self::authenticate($existingUser, $existingUser->user_type == CUSTOMER ? CUSTOMER_PANEL_ACCESS : DRIVER_PANEL_ACCESS)));
+                $authenticatedData = self::authenticate(
+                    $existingUser,
+                    $existingUser->user_type == CUSTOMER ? CUSTOMER_PANEL_ACCESS : DRIVER_PANEL_ACCESS
+                );
+
+                if (is_array($authenticatedData) && isset($authenticatedData['data']) && is_array($authenticatedData['data'])) {
+                    $authenticatedData['data']['firebase_custom_token'] = $this->createFirebaseCustomTokenForUser($existingUser);
+                }
+
+                return response()->json(responseFormatter(AUTH_LOGIN_200, $authenticatedData));
             }
-            // No user exists: tell client it's a new user so it can redirect to signup
-            return response()->json(responseFormatter(DEFAULT_200, ['is_new_user' => true]));
+            // User doesn't exist for requested panel: tell app to open registration.
+            return response()->json(responseFormatter(DEFAULT_200, [
+                'is_new_user' => true,
+                'auth_flow_action' => 'register',
+                'requested_user_type' => $requestedType,
+                'phone_exists_with_other_type' => $phoneExistsAnyType,
+            ]));
         }
       //  return response()->json([$otp->is_temp_blocked], 403);
         $hit_limit = businessConfig('maximum_otp_hit')?->value ?? 5;
@@ -926,16 +996,16 @@ class AuthController extends Controller
             'phone_or_email' => 'required',
             'code' => 'required',
         ]);
-        return response()->json( $validator, 403);
+
         if ($validator->fails()) {
 
             return response()->json(responseFormatter(constant: DEFAULT_400, errors: errorProcessor($validator)), 403);
         }
 
+        $isCustomerRoute = str_contains($request->route()->getPrefix(), 'customer');
+        $requestedType = $isCustomerRoute ? CUSTOMER : DRIVER;
         $user = $this->authService->checkClientRoute($request);
-        if (!$user) {
-            return response()->json(responseFormatter(constant: AUTH_LOGIN_404), 403);
-        }
+        $phoneExistsAnyType = User::query()->where('phone', $request['phone_or_email'])->exists();
         $webApiKey = businessConfig('firebase_otp_web_api_key')?->value ?? '';
         $response = Http::post('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPhoneNumber?key=' . $webApiKey, [
             'sessionInfo' => $request->session_info,
@@ -953,6 +1023,15 @@ class AuthController extends Controller
 //            return response()->json(['errors' => $errors], 403);
         }
 
+
+        if (!$user) {
+            return response()->json(responseFormatter(DEFAULT_200, [
+                'is_new_user' => true,
+                'auth_flow_action' => 'register',
+                'requested_user_type' => $requestedType,
+                'phone_exists_with_other_type' => $phoneExistsAnyType,
+            ]));
+        }
 
         if (!$user->phone_verified_at) {
             $userData = [
@@ -1027,16 +1106,7 @@ class AuthController extends Controller
         $user = $this->authService->checkClientRoute($request);
 
         if (!$user) {
-            //If customer not exists
-            $firstLevel = $user->user_type == CUSTOMER ? $this->customerLevelService->findOneBy(['user_type' => CUSTOMER, 'sequence' => 1]) : $this->driverLevelService->findOneBy(['user_type' => CUSTOMER, 'sequence' => 1]);
-            if (!$firstLevel) {
-
-                return response()->json(responseFormatter(LEVEL_403), 403);
-            }
-            $user = $this->authService->updateLoginUser(id: $user->id, data: [
-                'phone' => $request->phone_or_email,
-                'user_level_id' => $firstLevel->id
-            ]);
+            return response()->json(responseFormatter(USER_NOT_FOUND_404), 403);
         }
 
         $verification = businessConfig('customer_verification', BUSINESS_INFORMATION)->value ?? 0;
@@ -1160,9 +1230,25 @@ class AuthController extends Controller
 
         $user = $this->authService->checkClientRoute($request);
         if (!$user) {
-            return response()->json(responseFormatter(constant: USER_NOT_FOUND_404), 403);
+            $isCustomerRoute = str_contains($request->route()->getPrefix(), 'customer');
+            $requestedType = $isCustomerRoute ? CUSTOMER : DRIVER;
+            $phoneExistsAnyType = User::query()->where('phone', $request->phone_or_email)->exists();
+
+            return response()->json(responseFormatter(DEFAULT_200, [
+                'exists_for_requested_type' => false,
+                'is_new_user' => true,
+                'auth_flow_action' => 'register',
+                'requested_user_type' => $requestedType,
+                'phone_exists_with_other_type' => $phoneExistsAnyType,
+            ]));
         }
-        return response()->json(["user" => $user]);
+        return response()->json(responseFormatter(DEFAULT_200, [
+            'exists_for_requested_type' => true,
+            'is_new_user' => false,
+            'auth_flow_action' => 'login',
+            'requested_user_type' => $user->user_type,
+            'user' => $user,
+        ]));
     }
 
     private function authenticate($user, $access_type)
@@ -1183,7 +1269,7 @@ class AuthController extends Controller
             'first_name' => 'required',
             'last_name' => 'required',
             'email' => 'email|unique:users',
-            'phone' => 'required|regex:/^([0-9\s\-\+\(\)]*)$/|min:8|max:17|unique:users',
+            'phone' => 'required|regex:/^([0-9\s\-\+\(\)]*)$/|min:8|max:17',
             'password' => 'required|min:8',
         ]);
         if ($validator->fails()) {

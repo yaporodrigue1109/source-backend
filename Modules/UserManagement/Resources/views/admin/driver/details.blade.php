@@ -315,6 +315,52 @@
                 </div>
             </div>
 
+            <div class="card mb-30">
+                <div class="card-body">
+                    <div class="row justify-content-between align-items-center g-2 mb-3">
+                        <div class="col-sm-6">
+                            <h5 class="text-capitalize d-flex align-items-center gap-2 text-primary">
+                                <i class="bi bi-badge-ad"></i>
+                                Branding (Mon vehicule)
+                            </h5>
+                        </div>
+                        <div class="col-sm-6 text-sm-end">
+                            @if($commonData['driver']?->driverDetails?->branding_enabled)
+                                <span class="badge bg-success">Actif</span>
+                            @else
+                                <span class="badge bg-secondary">Inactif</span>
+                            @endif
+                        </div>
+                    </div>
+                    <div class="row g-3">
+                        <div class="col-md-3">
+                            <div class="border rounded p-3 h-100">
+                                <div class="text-muted small">Duree (mois)</div>
+                                <div class="fw-semibold">{{ $commonData['driver']?->driverDetails?->branding_months ?? 0 }}</div>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="border rounded p-3 h-100">
+                                <div class="text-muted small">Montant mensuel</div>
+                                <div class="fw-semibold">{{ getCurrencyFormat($commonData['driver']?->driverDetails?->branding_monthly_amount ?? 0) }}</div>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="border rounded p-3 h-100">
+                                <div class="text-muted small">Montant total</div>
+                                <div class="fw-semibold">{{ getCurrencyFormat($commonData['driver']?->driverDetails?->branding_total_amount ?? 0) }}</div>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="border rounded p-3 h-100">
+                                <div class="text-muted small">Expire le</div>
+                                <div class="fw-semibold">{{ $commonData['driver']?->driverDetails?->branding_expires_at ? \Carbon\Carbon::parse($commonData['driver']?->driverDetails?->branding_expires_at)->format('Y-m-d H:i') : '-' }}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
 
             <div class="d-flex mb-4">
                 <ul class="nav nav--tabs p-1 rounded bg-white" role="tablist">

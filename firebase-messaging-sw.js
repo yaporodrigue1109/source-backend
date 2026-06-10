@@ -2,12 +2,11 @@ importScripts('https://www.gstatic.com/firebasejs/8.3.2/firebase-app.js');
 importScripts('https://www.gstatic.com/firebasejs/8.3.2/firebase-messaging.js');
 
 firebase.initializeApp({
-    apiKey: "AIzaSyDGSw7CtaiaB3f41jed_IG_PpdUV0WJcnk",
-    authDomain: "soutraly-vtc.firebaseapp.com",
-    projectId: "soutraly-vtc",
-    storageBucket: "soutraly-vtc.firebasestorage.app",
-    messagingSenderId: "915395800328",
-    appId: "1:915395800328:web:82cbe75430699467dc10bd",
+    apiKey: "AIzaSyCO5Q6BfrmKly1xAQgxHs4b5ECHi9V9P2E",
+    authDomain: "soutraly-vtc-v2.firebaseapp.com",
+    projectId: "soutraly-vtc-v2",
+    storageBucket: "soutraly-vtc-v2.appspot.com",
+    messagingSenderId: "286227810784",
     measurementId: ""
 });
 

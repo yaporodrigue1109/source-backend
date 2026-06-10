@@ -84,7 +84,10 @@ Route::group(['prefix' => 'driver'], function () {
             Route::get('info', 'profileInfo');
             Route::get('pricing/options', 'pricingOptions');
             Route::post('pricing/select-mode', 'selectPricingMode');
+                Route::get('branding/options', 'brandingOptions');
+                Route::post('branding/subscribe', 'subscribeBranding');
             Route::get('income-statement', 'incomeStatement');
+            Route::get('transaction/forfait-subscriptions', 'forfaitSubscriptions');
             Route::put('update/profile', 'updateProfile');
             Route::get('referral-details', 'referralDetails');
             Route::get('pay-digitally', 'payDigitally')->withoutMiddleware('auth:api');

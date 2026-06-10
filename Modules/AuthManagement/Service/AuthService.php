@@ -7,13 +7,10 @@ use Carbon\Carbon;
 
 use Illuminate\Database\Eloquent\Model;
 use Modules\BusinessManagement\Repository\SettingRepositoryInterface;
+use Modules\Gateways\Library\InfobipService;
 use Modules\Gateways\Traits\SmsGateway;
 use Modules\UserManagement\Repository\OtpVerificationRepositoryInterface;
 use Modules\UserManagement\Repository\UserRepositoryInterface;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
-use Nette\Utils\Random;
 class AuthService extends BaseService implements Interfaces\AuthServiceInterface
 {
     use SmsGateway;
@@ -34,50 +31,10 @@ class AuthService extends BaseService implements Interfaces\AuthServiceInterface
     {
         $route = str_contains($request->route()?->getPrefix(), 'customer');
         if ($route) {
-            $user = $this->userRepository->findOneBy(criteria: ['phone' => $request->phone_or_email, 'user_type' => CUSTOMER]);
-            if($user==null){
-                $userData = [
-                    'phone' => $request->phone_or_email,
-                    'loyalty_points' => 0,
-                    'user_type' => 'customer',
-                    'current_language_key' => 'fr',
-                    'failed_attempt' => 0,
-                    'is_temp_blocked' => 0,
-                    'is_active' => 1,
-                    'ref_code' => Random::generate(10,'A-Z0-9'),
-                    'identification_image' => [],
-                    'password' => Hash::make('password'),
-                    'user_level_id' => Str::uuid()->toString(),
-                    'created_at' => now(),
-                    'updated_at' => now()
-                ];
-                $user = $this->userRepository->create($userData);
-            }
-
-
-        } else {
-            $user = $this->userRepository->findOneBy(criteria: ['phone' => $request->phone_or_email, 'user_type' => DRIVER]);
-            if($user==null){
-                $userData = [
-                    'phone' => $request->phone_or_email,
-                    'loyalty_points' => 0,
-                    'user_type' => 'driver',
-                    'current_language_key' => 'fr',
-                    'failed_attempt' => 0,
-                    'is_temp_blocked' => 0,
-                    'is_active' => 1,
-                    'identification_image' => [],
-                    'ref_code' => Random::generate(10,'A-Z0-9'),
-                    'password' => Hash::make('password'),
-                    'user_level_id' => Str::uuid()->toString(),
-                    'created_at' => now(),
-                    'updated_at' => now()
-                ];
-                $user = $this->userRepository->create($userData);
-            }
-
-
+            return $this->userRepository->findOneBy(criteria: ['phone' => $request->phone_or_email, 'user_type' => CUSTOMER]);
         }
+
+        return $this->userRepository->findOneBy(criteria: ['phone' => $request->phone_or_email, 'user_type' => DRIVER]);
        /* $otp = env('APP_MODE') == 'live' ? rand(100000, 999999) : '000000';
         $otpData = [
             'phone_or_email' => $request->phone_or_email,
@@ -92,7 +49,7 @@ class AuthService extends BaseService implements Interfaces\AuthServiceInterface
 
         $otpRecord = DB::table('otp_verifications')->insert($otpData);
 */
-        return $user;
+
     }
 
 
@@ -134,7 +91,7 @@ class AuthService extends BaseService implements Interfaces\AuthServiceInterface
     }
 
 
-    public function sendOtpToClient($userOrPhone, $type = null)
+    public function sendOtpToClient($userOrPhone, $type = null, ?string $fcmToken = null)
     {
         // Accept either a User object or a phone string
         if (is_object($userOrPhone)) {
@@ -154,10 +111,39 @@ class AuthService extends BaseService implements Interfaces\AuthServiceInterface
         // Générer systématiquement un OTP de 6 chiffres aléatoire
         $otp = rand(100000, 999999);
 
-        if (self::send($phone, $otp) == "not_found") {
-            return $this->generateOtp($phone, $otp);
+        $targetFcmToken = $fcmToken;
+        if (!$targetFcmToken && is_object($userOrPhone)) {
+            $targetFcmToken = $userOrPhone->fcm_token ?? null;
         }
-        return $this->generateOtp($phone, $otp);
+
+        $pushSent = false;
+        if (!empty($targetFcmToken)) {
+            $pushResult = sendDeviceNotification(
+                fcm_token: $targetFcmToken,
+                title: 'Code de verification',
+                description: "Votre code OTP est {$otp}",
+                status: 'otp_verification',
+                type: 'OTP_VERIFICATION',
+                notification_type: 'otp_verification',
+                action: 'otp_verification',
+                user_id: is_object($userOrPhone) ? $userOrPhone->id : null,
+                user_name: is_object($userOrPhone) ? trim(($userOrPhone->first_name ?? '') . ' ' . ($userOrPhone->last_name ?? '')) : null,
+                notificationData: ['code' => (string)$otp]
+            );
+
+            $pushSent = $pushResult !== false;
+        }
+
+        // Fallback SMS uniquement si aucun push OTP n'a pu etre declenche.
+        if (!$pushSent) {
+            self::send($phone, $otp);
+        }
+
+        return [
+            'otp' => $this->generateOtp($phone, $otp),
+            'push_sent' => $pushSent,
+            'delivery_channel' => $pushSent ? 'fcm' : 'sms',
+        ];
     }
 
    /* public function sendOtpToClient($phone, $type = null)

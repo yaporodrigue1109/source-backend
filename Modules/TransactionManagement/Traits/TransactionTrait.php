@@ -11,11 +11,31 @@ use Modules\UserManagement\Entities\User;
 use Modules\UserManagement\Entities\UserAccount;
 use Modules\TransactionManagement\Entities\Transaction;
 use Modules\UserManagement\Lib\LevelUpdateCheckerTrait;
+use Modules\UserManagement\Entities\DriverDetail;
 
 trait TransactionTrait
 {
 
     use LevelUpdateCheckerTrait;
+
+    protected function getTripCommissionRateForTrip($trip): float
+    {
+        $commissionRates = businessConfig('driver_commission_rate_by_category', BUSINESS_SETTINGS)?->value ?? [];
+        if (is_object($commissionRates)) {
+            $commissionRates = (array)$commissionRates;
+        }
+
+        $defaultCommissionRate = (float)(businessConfig('trip_commission', BUSINESS_SETTINGS)?->value ?? 0);
+        $vehicleCategoryId = $trip->vehicle_category_id ?? ($trip->vehicleCategory->id ?? null);
+
+        if (!$vehicleCategoryId || !is_array($commissionRates)) {
+            return $defaultCommissionRate;
+        }
+
+        return (float)($commissionRates[$vehicleCategoryId]
+            ?? $commissionRates[(string)$vehicleCategoryId]
+            ?? $defaultCommissionRate);
+    }
 
     public function digitalPaymentTransaction($trip): void
     {
@@ -95,86 +115,108 @@ trait TransactionTrait
 
     }
 
+    protected function driverHasActiveForfait($driver): bool
+    {
+        if (!$driver) return false;
+        $details = ($driver->relationLoaded('driverDetails') && $driver->driverDetails)
+            ? $driver->driverDetails
+            : DriverDetail::query()->where('user_id', $driver->id)->first();
+        if (!$details) return false;
+        return $details->pricing_mode === 'forfait'
+            && !is_null($details->forfait_expires_at)
+            && Carbon::parse($details->forfait_expires_at)->greaterThan(now());
+    }
+
     public function cashTransaction($trip, $returnFee = false): void
     {
         $adminUserId = User::where('user_type', ADMIN_USER_TYPES[0])->first()->id;
         DB::beginTransaction();
-        $adminReceived = $trip->fee->admin_commission;//30
-        if ($returnFee) {
-            $tripBalanceAfterRemoveCommission = ($trip->paid_fare - $trip->return_fee) - $trip->fee->admin_commission; //70
+        $adminReceived = $trip->fee->admin_commission;
+        $isActiveForfait = $this->driverHasActiveForfait($trip->driver);
+
+        $driverEarning = $returnFee
+            ? ($trip->paid_fare - $trip->return_fee)
+            : $trip->paid_fare;
+        $driverEarningAfterCommission = $driverEarning - $adminReceived;
+
+        $riderAccount = UserAccount::where('user_id', $trip->driver->id)->first();
+
+        if ($isActiveForfait) {
+            // Forfait mode: no commission, driver keeps full fare
+            $riderAccount->received_balance += $driverEarning;
+            $riderAccount->save();
+
+            $riderTransaction1 = new Transaction();
+            $riderTransaction1->attribute    = 'driver_earning';
+            $riderTransaction1->attribute_id = $trip->id;
+            $riderTransaction1->credit       = $driverEarning;
+            $riderTransaction1->balance      = $riderAccount->received_balance;
+            $riderTransaction1->user_id      = $trip->driver->id;
+            $riderTransaction1->account      = 'received_balance';
+            $riderTransaction1->trx_type     = 'Ride earnings added to driver received balance (forfait mode)';
+            $riderTransaction1->save();
         } else {
-            $tripBalanceAfterRemoveCommission = $trip->paid_fare - $trip->fee->admin_commission; //70
+            // Commission mode: deduct commission directly from driver wallet
+            $riderAccount->received_balance += $driverEarningAfterCommission;
+            $riderAccount->wallet_balance   -= $adminReceived;
+            $riderAccount->save();
+
+            $riderTransaction1 = new Transaction();
+            $riderTransaction1->attribute    = 'driver_earning';
+            $riderTransaction1->attribute_id = $trip->id;
+            $riderTransaction1->credit       = $driverEarningAfterCommission;
+            $riderTransaction1->balance      = $riderAccount->received_balance;
+            $riderTransaction1->user_id      = $trip->driver->id;
+            $riderTransaction1->account      = 'received_balance';
+            $riderTransaction1->trx_type     = 'Ride earnings added to the driver received balance';
+            $riderTransaction1->save();
+
+            $riderTransaction2 = new Transaction();
+            $riderTransaction2->attribute    = 'admin_commission';
+            $riderTransaction2->attribute_id = $trip->id;
+            $riderTransaction2->debit        = $adminReceived;
+            $riderTransaction2->balance      = $riderAccount->wallet_balance;
+            $riderTransaction2->user_id      = $trip->driver->id;
+            $riderTransaction2->account      = 'wallet_balance';
+            $riderTransaction2->trx_ref_id   = $riderTransaction1->id;
+            $riderTransaction2->trx_type     = 'Ride commission deducted from driver wallet';
+            $riderTransaction2->save();
+
+            $adminAccount = UserAccount::where('user_id', $adminUserId)->first();
+            $adminAccount->received_balance += $adminReceived;
+            $adminAccount->save();
+
+            $adminTransaction = new Transaction();
+            $adminTransaction->attribute    = 'admin_commission';
+            $adminTransaction->attribute_id = $trip->id;
+            $adminTransaction->credit       = $adminReceived;
+            $adminTransaction->balance      = $adminAccount->received_balance;
+            $adminTransaction->user_id      = $adminUserId;
+            $adminTransaction->account      = 'received_balance';
+            $adminTransaction->trx_ref_id   = $riderTransaction2->id;
+            $adminTransaction->trx_type     = 'Ride commission received from driver wallet';
+            $adminTransaction->save();
         }
 
-
-        //Rider account update
-        $riderAccount = UserAccount::where('user_id', $trip->driver->id)->first();
-        $riderAccount->payable_balance += $adminReceived; //30
-        $riderAccount->received_balance += $tripBalanceAfterRemoveCommission; //70
-        $riderAccount->save();
-
-        //Rider account update transaction 1
-        $riderTransaction1 = new Transaction();
-        $riderTransaction1->attribute = 'driver_earning';
-        $riderTransaction1->attribute_id = $trip->id;
-        $riderTransaction1->credit = $tripBalanceAfterRemoveCommission;
-        $riderTransaction1->balance = $riderAccount->received_balance;
-        $riderTransaction1->user_id = $trip->driver->id;
-        $riderTransaction1->account = 'received_balance';
-        $riderTransaction1->trx_type = 'Ride earnings added to the driver received balance';
-        $riderTransaction1->save();
-
-        //Rider account update transaction 2
-        $riderTransaction2 = new Transaction();
-        $riderTransaction2->attribute = 'admin_commission';
-        $riderTransaction2->attribute_id = $trip->id;
-        $riderTransaction2->credit = $adminReceived;
-        $riderTransaction2->balance = $riderAccount->payable_balance;
-        $riderTransaction2->user_id = $trip->driver->id;
-        $riderTransaction2->account = 'payable_balance';
-        $riderTransaction2->trx_ref_id = $riderTransaction1->id;
-        $riderTransaction2->trx_type = 'Ride commission added to the driver payable balance';
-        $riderTransaction2->save();
-
-        //Rider account update for coupon
+        // Rider coupon/discount adjustments
         if ($trip->coupon_id !== null && $trip->coupon_amount > 0) {
             $this->riderAccountUpdateWithTransactionForCoupon($trip);
         }
-
-        //Rider account update for discount
         if ($trip->discount_amount !== null && $trip->discount_amount > 0) {
             $this->riderAccountUpdateWithTransactionForDiscount($trip);
         }
 
-        //Admin account update
-        $adminAccount = UserAccount::where('user_id', $adminUserId)->first();
-        $adminAccount->receivable_balance += $adminReceived; //30
-        $adminAccount->save();
-
-        //Admin transaction 1
-        $adminTransaction = new Transaction();
-        $adminTransaction->attribute = 'admin_commission';
-        $adminTransaction->attribute_id = $trip->id;
-        $adminTransaction->credit = $adminReceived;
-        $adminTransaction->balance = $adminAccount->receivable_balance;
-        $adminTransaction->user_id = $adminUserId;
-        $adminTransaction->account = 'receivable_balance';
-        $adminTransaction->trx_ref_id = $riderTransaction2->id;
-        $adminTransaction->trx_type = 'Ride commission added to admin receivable balance';
-        $adminTransaction->save();
-
-        //Admin account update for coupon amount
-        if ($trip->coupon_id !== null && $trip->coupon_amount > 0) {
-            $this->adminAccountUpdateWithTransactionForCoupon($trip, $adminUserId);
-        }
-
-        //Admin account update for discount amount
-        if ($trip->discount_amount !== null && $trip->discount_amount > 0) {
-            $this->adminAccountUpdateWithTransactionForDiscount($trip, $adminUserId);
+        // Admin coupon/discount adjustments (commission mode only)
+        if (!$isActiveForfait) {
+            if ($trip->coupon_id !== null && $trip->coupon_amount > 0) {
+                $this->adminAccountUpdateWithTransactionForCoupon($trip, $adminUserId);
+            }
+            if ($trip->discount_amount !== null && $trip->discount_amount > 0) {
+                $this->adminAccountUpdateWithTransactionForDiscount($trip, $adminUserId);
+            }
         }
 
         $this->driverLevelUpdateChecker($trip->driver);
-
         DB::commit();
     }
 

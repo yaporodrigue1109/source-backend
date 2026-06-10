@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Modules\AdminModule\Entities\AdminNotification;
 use Modules\BusinessManagement\Service\Interfaces\SettingServiceInterface;
 use Modules\Gateways\Library\Payer;
 use Modules\Gateways\Library\Payment as PaymentInfo;
@@ -121,6 +122,109 @@ class DriverController extends Controller
         ];
 
         return response()->json(responseFormatter(DEFAULT_200, $data), 200);
+    }
+
+    public function brandingOptions(Request $request): JsonResponse
+    {
+        if ($request->user()->user_type != DRIVER) {
+            return response()->json(responseFormatter(DEFAULT_401), 401);
+        }
+
+        $driver = $this->driverService->findOneBy(
+            criteria: ['id' => auth('api')->id()],
+            relations: ['driverDetails']
+        );
+
+        $monthlyAmount = (double)(businessConfig('branding_monthly_amount', BUSINESS_SETTINGS)?->value ?? 5000);
+
+        return response()->json(responseFormatter(DEFAULT_200, [
+            'is_enabled' => (int)(businessConfig('branding_enabled', BUSINESS_SETTINGS)?->value ?? 1),
+            'monthly_amount' => $monthlyAmount,
+            'allowed_months' => [3, 6, 9, 12],
+            'current_enabled' => (bool)($driver?->driverDetails?->branding_enabled ?? false),
+            'current_months' => (int)($driver?->driverDetails?->branding_months ?? 0),
+            'current_monthly_amount' => (double)($driver?->driverDetails?->branding_monthly_amount ?? $monthlyAmount),
+            'current_total_amount' => (double)($driver?->driverDetails?->branding_total_amount ?? 0),
+            'branding_started_at' => $driver?->driverDetails?->branding_started_at,
+            'branding_expires_at' => $driver?->driverDetails?->branding_expires_at,
+        ]), 200);
+    }
+
+    public function subscribeBranding(Request $request): JsonResponse
+    {
+        if ($request->user()->user_type != DRIVER) {
+            return response()->json(responseFormatter(DEFAULT_401), 401);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'enabled' => 'required|boolean',
+            'months' => 'required_if:enabled,1|nullable|integer|in:3,6,9,12',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(responseFormatter(constant: DEFAULT_400, errors: errorProcessor($validator)), 400);
+        }
+
+        $driver = $this->driverService->findOneBy(
+            criteria: ['id' => auth('api')->id()],
+            relations: ['driverDetails']
+        );
+
+        if (!$driver) {
+            return response()->json(responseFormatter(DEFAULT_404), 404);
+        }
+
+        $details = $driver->driverDetails ?? new DriverDetail(['user_id' => $driver->id]);
+        $monthlyAmount = (double)(businessConfig('branding_monthly_amount', BUSINESS_SETTINGS)?->value ?? 5000);
+        $enabled = (bool)$request->boolean('enabled');
+
+        if (!$enabled) {
+            $details->branding_enabled = false;
+            $details->branding_months = 0;
+            $details->branding_monthly_amount = $monthlyAmount;
+            $details->branding_total_amount = 0;
+            $details->branding_started_at = null;
+            $details->branding_expires_at = null;
+            $details->save();
+
+            return response()->json(responseFormatter(DEFAULT_200, [
+                'enabled' => false,
+                'monthly_amount' => $monthlyAmount,
+                'months' => 0,
+                'total_amount' => 0,
+                'branding_started_at' => null,
+                'branding_expires_at' => null,
+            ]), 200);
+        }
+
+        $months = (int)$request->input('months');
+        $totalAmount = round($monthlyAmount * $months, 2);
+        $startedAt = now();
+        $expiresAt = now()->copy()->addMonths($months);
+
+        $details->branding_enabled = true;
+        $details->branding_months = $months;
+        $details->branding_monthly_amount = $monthlyAmount;
+        $details->branding_total_amount = $totalAmount;
+        $details->branding_started_at = $startedAt;
+        $details->branding_expires_at = $expiresAt;
+        $details->save();
+
+        AdminNotification::query()->create([
+            'model' => 'driver_branding',
+            'model_id' => $driver->id,
+            'message' => 'driver_branding_subscription_requested',
+            'is_seen' => 0,
+        ]);
+
+        return response()->json(responseFormatter(DEFAULT_200, [
+            'enabled' => true,
+            'monthly_amount' => $monthlyAmount,
+            'months' => $months,
+            'total_amount' => $totalAmount,
+            'branding_started_at' => $startedAt,
+            'branding_expires_at' => $expiresAt,
+        ]), 200);
     }
 
     public function selectPricingMode(Request $request): JsonResponse
@@ -238,6 +342,17 @@ class DriverController extends Controller
         DB::beginTransaction();
         try {
             $driverAccount->wallet_balance -= $amount;
+
+            // Auto-settle existing net payable when driver pays platform via forfait purchase.
+            $netPayable = max(
+                (double)$driverAccount->payable_balance - (double)$driverAccount->receivable_balance,
+                0
+            );
+            $payableSettledAmount = min($amount, $netPayable);
+            if ($payableSettledAmount > 0) {
+                $driverAccount->payable_balance -= $payableSettledAmount;
+            }
+
             $driverAccount->save();
 
             $previousExpiry = $details->forfait_expires_at;
@@ -268,6 +383,14 @@ class DriverController extends Controller
             if ($adminUserId) {
                 $adminAccount = UserAccount::query()->firstOrCreate(['user_id' => $adminUserId]);
                 $adminAccount->received_balance += $amount;
+
+                if ($payableSettledAmount > 0) {
+                    $adminAccount->receivable_balance = max(
+                        0,
+                        (double)$adminAccount->receivable_balance - $payableSettledAmount
+                    );
+                }
+
                 $adminAccount->save();
 
                 $adminTransaction = new Transaction();
@@ -280,6 +403,33 @@ class DriverController extends Controller
                 $adminTransaction->trx_ref_id = $driverTransaction->id;
                 $adminTransaction->trx_type = 'Driver forfait package income';
                 $adminTransaction->save();
+
+                if ($payableSettledAmount > 0) {
+                    $driverSettlementTransaction = new Transaction();
+                    $driverSettlementTransaction->attribute = 'forfait_payable_settlement';
+                    $driverSettlementTransaction->attribute_id = $driver->id;
+                    $driverSettlementTransaction->debit = $payableSettledAmount;
+                    $driverSettlementTransaction->balance = $driverAccount->payable_balance;
+                    $driverSettlementTransaction->user_id = $driver->id;
+                    $driverSettlementTransaction->account = 'payable_balance';
+                    $driverSettlementTransaction->trx_ref_id = $driverTransaction->id;
+                    $driverSettlementTransaction->trx_type =
+                        'Driver payable settled automatically from forfait payment';
+                    $driverSettlementTransaction->save();
+
+                    $adminSettlementTransaction = new Transaction();
+                    $adminSettlementTransaction->attribute = 'forfait_payable_settlement';
+                    $adminSettlementTransaction->attribute_id = $driver->id;
+                    $adminSettlementTransaction->debit = $payableSettledAmount;
+                    $adminSettlementTransaction->balance = $adminAccount->receivable_balance;
+                    $adminSettlementTransaction->user_id = $adminUserId;
+                    $adminSettlementTransaction->account = 'receivable_balance';
+                    $adminSettlementTransaction->trx_ref_id =
+                        $driverSettlementTransaction->id;
+                    $adminSettlementTransaction->trx_type =
+                        'Admin receivable reduced automatically by forfait payment';
+                    $adminSettlementTransaction->save();
+                }
             }
 
             DriverForfaitSubscription::query()->create([
@@ -345,11 +495,40 @@ class DriverController extends Controller
             ->forPage($offset, $limit)
             ->get();
 
+        $transactions = $items->map(function (DriverForfaitSubscription $subscription) {
+            return [
+                'id' => $subscription->id,
+                'attribute' => 'driver_daily_forfait',
+                'attribute_id' => $subscription->user_id,
+                'debit' => $subscription->total_amount,
+                'credit' => 0,
+                'balance' => null,
+                'user_id' => $subscription->user_id,
+                'account' => 'wallet_balance',
+                'trx_ref_id' => null,
+                'created_at' => $subscription->created_at,
+                'recharge_date' => $subscription->starts_at,
+                'expiry_date' => $subscription->expires_at,
+                'days' => $subscription->days,
+                'amount' => $subscription->total_amount,
+                'forfait_recharge_at' => $subscription->starts_at,
+                'forfait_expires_at' => $subscription->expires_at,
+                'forfait_days' => $subscription->days,
+                'forfait_amount' => $subscription->total_amount,
+                'plan' => $subscription->plan,
+                'category_ids' => $subscription->category_ids,
+                'per_day_amount' => $subscription->per_day_amount,
+                'previous_expires_at' => $subscription->previous_expires_at,
+                'starts_at' => $subscription->starts_at,
+                'expires_at' => $subscription->expires_at,
+            ];
+        });
+
         return response()->json(responseFormatter(DEFAULT_200, [
             'total_size' => $total,
             'limit' => $limit,
             'offset' => $offset,
-            'data' => $items,
+            'data' => $transactions,
         ]), 200);
     }
 

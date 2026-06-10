@@ -22,6 +22,10 @@
                    href="{{route('admin.driver.show', ['id' => $notification->model_id])}}"
                @elseif($notification->model == 'trip_request')
                    href="{{route('admin.trip.show', ['id' => $notification->model_id])}}"
+               @elseif($notification->model == 'withdraw_request')
+                   href="{{route('admin.driver.withdraw.request-details', ['id' => $notification->model_id])}}"
+               @elseif($notification->model == 'driver_branding')
+                   href="{{route('admin.driver.show', ['id' => $notification->model_id, 'tab' => 'vehicle'])}}"
                @elseif($notification->model == 'channel_conversation')
                    href="{{route('admin.chatting')}}"
                @endif

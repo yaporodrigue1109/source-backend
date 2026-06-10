@@ -11,6 +11,7 @@ class Kernel extends ConsoleKernel
     {
         $schedule->command('trip-request:cancel')->everyMinute();
         $schedule->command('app:process-scheduled-trips')->everyMinute();
+        $schedule->command('app:notify-forfait-expiring-soon')->everyMinute();
     }
 
     protected function commands()

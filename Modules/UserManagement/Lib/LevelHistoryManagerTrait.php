@@ -17,6 +17,9 @@ trait LevelHistoryManagerTrait
     {
         $level = $this->getUserLevel($user);
         $history = $this->getUserLevelHistory($user);
+        if (!$level || !$history) {
+            return;
+        }
 
         if ($level->targeted_ride > $history->completed_ride || $level->targeted_amount > $history->total_amount || $level->targeted_cancel < $history->cancellation_rate || $level->targeted_review > $history->reviews) {
             $history->increment('completed_ride');
@@ -43,6 +46,10 @@ trait LevelHistoryManagerTrait
     {
         $level = $this->getUserLevel($user);
         $history = $this->getUserLevelHistory($user);
+        if (!$level || !$history) {
+            return;
+        }
+
         if ($level->targeted_ride > $history->completed_ride || $level->targeted_amount > $history->total_amount || $level->targeted_cancel < $history->cancellation_rate || $level->targeted_review > $history->reviews) {
             $column = $user->user_type == 'customer' ? 'customer_id' : 'driver_id';
             $cancelCount = TripRequest::query()->where([$column => $user->id, 'current_status' => 'cancelled'])->whereNotNull('driver_id')->count();
@@ -78,6 +85,10 @@ trait LevelHistoryManagerTrait
         DB::beginTransaction();
         $level = $this->getUserLevel($user);
         $history = $this->getUserLevelHistory($user);
+        if (!$level || !$history) {
+            DB::rollBack();
+            return;
+        }
 
         if ($level->targeted_ride > $history->completed_ride || $level->targeted_amount > $history->total_amount || $level->targeted_cancel < $history->cancellation_rate || $level->targeted_review > $history->reviews) {
 

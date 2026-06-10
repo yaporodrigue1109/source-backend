@@ -23,6 +23,9 @@ class TripFareSettingStoreOrUpdateRequest extends FormRequest
             'delay_fee' => [Rule::requiredIf(function () {
                 return $this->input('type') === TRIP_FARE_SETTINGS;
             }), 'gt:0'],
+            'waiting_fee' => [Rule::requiredIf(function () {
+                return $this->input('type') === TRIP_FARE_SETTINGS;
+            }), 'gte:0'],
             'add_intermediate_points' => "nullable|string|in:on",
             'trip_request_active_time' => [Rule::requiredIf(function () {
                 return $this->input('type') === TRIP_SETTINGS;

@@ -110,7 +110,9 @@ class ConfigController extends Controller
             'business_support_email' => (string)$info->firstWhere('key_name', 'business_support_email')?->value ?? null,
             'conversion_status' => (bool)($loyaltyPoints['status'] ?? false),
             'conversion_rate' => (double)($loyaltyPoints['points'] ?? 0),
-            'websocket_url' => $info->firstWhere('key_name', 'websocket_url')?->value ?? null,
+            'websocket_url' => $info->firstWhere('key_name', 'websocket_url')?->value
+                ?? env('PUSHER_HOST')
+                ?? getMainDomain(url('/')),
             'websocket_port' => (string)$info->firstWhere('key_name', 'websocket_port')?->value ?? 6001,
             'websocket_key' => env('PUSHER_APP_KEY'),
             'websocket_scheme' => env('PUSHER_SCHEME'),

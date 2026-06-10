@@ -111,8 +111,14 @@ class DriverService extends BaseService implements Interfaces\DriverServiceInter
             $driverDetailsData['partner_vehicle_count'] = $data['partner_vehicle_count'];
         }
         if (array_key_exists('service', $data)) {
+            $service = $data['service'];
+            if (is_string($service)) {
+                $decodedService = json_decode($service, false);
+                $service = $decodedService ?? $service;
+            }
+
             $driverDetailsData = array_merge($driverDetailsData, [
-                'service' => json_decode($data['service']),
+                'service' => $service,
             ]);
         }
         $driver?->driverDetails()->create($driverDetailsData);
@@ -202,8 +208,15 @@ class DriverService extends BaseService implements Interfaces\DriverServiceInter
             $driverData['other_documents'] = $documents;
         } else {
             $existingDocuments = array_key_exists('existing_documents', $data) ? $data['existing_documents'] : [];
-            // Remove deleted documents from the existing list
-            $documents = json_decode($existingDocuments, true);
+            // existing_documents can come as JSON string or already decoded array.
+            if (is_string($existingDocuments)) {
+                $decodedDocuments = json_decode($existingDocuments, true);
+                $documents = is_array($decodedDocuments) ? $decodedDocuments : [];
+            } elseif (is_array($existingDocuments)) {
+                $documents = $existingDocuments;
+            } else {
+                $documents = [];
+            }
             // Handle new uploads
             if ($data['other_documents'] ?? null) {
                 foreach ($data['other_documents'] as $doc) {
@@ -219,7 +232,12 @@ class DriverService extends BaseService implements Interfaces\DriverServiceInter
         // Driver details
         $driverDetailsUpdate = [];
         if (array_key_exists('service', $data)) {
-            $driverDetailsUpdate['service'] = json_decode($data['service'], false);
+            $service = $data['service'];
+            if (is_string($service)) {
+                $decodedService = json_decode($service, false);
+                $service = $decodedService ?? $service;
+            }
+            $driverDetailsUpdate['service'] = $service;
         }
         if (array_key_exists('partner_type', $data)) {
             $driverDetailsUpdate['partner_type'] = $data['partner_type'];

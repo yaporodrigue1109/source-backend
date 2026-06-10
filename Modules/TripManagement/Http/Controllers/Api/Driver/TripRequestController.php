@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Modules\Gateways\Traits\Payment;
@@ -158,6 +159,112 @@ class TripRequestController extends Controller
         $resource = TripRequestResource::setData('distance_wise_fare')::collection($data);
 
         return response()->json(responseFormatter(constant: DEFAULT_200, content: $resource, limit: $request['limit'], offset: $request['offset']));
+    }
+
+    public function liveFees(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'trip_request_id' => 'required',
+        ]);
+        if ($validator->fails()) {
+            return response()->json(responseFormatter(constant: DEFAULT_400, errors: errorProcessor($validator)), 403);
+        }
+
+        $trip = $this->tripRequestService->findOneBy(
+            criteria: ['id' => $request->trip_request_id, 'driver_id' => auth('api')->id()],
+            relations: ['vehicleCategory.tripFares.defaultFare', 'time', 'fee', 'tripStatus']
+        );
+        if (!$trip) {
+            return response()->json(responseFormatter(TRIP_REQUEST_404), 403);
+        }
+
+        $fare = $trip->vehicleCategory->tripFares->where('zone_id', $trip->zone_id)->first()
+            ?? $trip->vehicleCategory->tripFares->first();
+        if (!$fare) {
+            return response()->json(responseFormatter(ZONE_404), 403);
+        }
+
+        // Fallback: si le tarif catégorie a 0 pour un champ, utiliser le tarif par défaut de la zone
+        $defaultFare = $fare->defaultFare;
+        $waitingFeePerMin   = $fare->waiting_fee_per_min   > 0 ? $fare->waiting_fee_per_min   : ($defaultFare?->waiting_fee_per_min   ?? 0);
+        $idleFeePerMin      = $fare->idle_fee_per_min      > 0 ? $fare->idle_fee_per_min      : ($defaultFare?->idle_fee_per_min      ?? 0);
+        $delayFeePerMin     = $fare->trip_delay_fee_per_min > 0 ? $fare->trip_delay_fee_per_min : ($defaultFare?->trip_delay_fee_per_min ?? 0);
+
+        $now = now();
+
+        // Real-time waiting fee (driver arrived → trip started, minus grace period)
+        $waiting_fee = 0;
+        $waiting_time_billable = 0;
+        if (!empty($trip->time->driver_arrives_at) && empty($trip->tripStatus?->ongoing)) {
+            $waiting_grace = (double)get_cache('waiting_fee') ?? 0;
+            $driver_arrived = \Carbon\Carbon::parse($trip->time->driver_arrives_at);
+            $total_wait_min = max($driver_arrived->diffInMinutes($now), 0);
+            $waiting_time_billable = max($total_wait_min - $waiting_grace, 0);
+            $waiting_fee = round($waiting_time_billable * $waitingFeePerMin, 2);
+        } elseif (!empty($trip->time->driver_arrives_at) && !empty($trip->tripStatus?->ongoing)) {
+            $waiting_grace = (double)get_cache('waiting_fee') ?? 0;
+            $driver_arrived = \Carbon\Carbon::parse($trip->time->driver_arrives_at);
+            $trip_started_at = \Carbon\Carbon::parse($trip->tripStatus->ongoing);
+            $total_wait_min = max($driver_arrived->diffInMinutes($trip_started_at), 0);
+            $waiting_time_billable = max($total_wait_min - $waiting_grace, 0);
+            $waiting_fee = round($waiting_time_billable * $waitingFeePerMin, 2);
+        }
+
+        // Real-time idle fee (cumulated idle_time in DB, possibly ongoing pause)
+        $current_idle_time = $trip->time->idle_time ?? 0;
+        if ($trip->is_paused && !empty($trip->time->idle_timestamp)) {
+            $current_idle_time += \Carbon\Carbon::parse($trip->time->idle_timestamp)->diffInMinutes($now);
+        }
+        $idle_fee_buffer = (double)get_cache('idle_fee') ?? 0;
+        $idle_time_billable = max($current_idle_time - $idle_fee_buffer, 0);
+        $idle_fee = round($idle_time_billable * $idleFeePerMin, 2);
+
+        // Real-time delay fee
+        $delay_fee = 0;
+        if (!empty($trip->tripStatus?->ongoing)) {
+            $trip_started = \Carbon\Carbon::parse($trip->tripStatus->ongoing);
+            $actual_time = $trip_started->diffInMinutes($now);
+            $delay_fee_buffer = (double)get_cache('delay_fee') ?? 0;
+            $delay_diff = $actual_time - (($trip->time->estimated_time ?? 0) + $delay_fee_buffer + $current_idle_time);
+            $delay_time = max($delay_diff, 0);
+            $delay_fee = round($delay_time * $delayFeePerMin, 2);
+        }
+
+        $grace_period = (double)get_cache('waiting_fee') ?? 0;
+
+        // Temporary diagnostics: production-safe and throttled to 1 log/min per trip.
+        $shouldLogLiveFees = filter_var(env('LIVE_FEES_DEBUG', false), FILTER_VALIDATE_BOOLEAN);
+        if ($shouldLogLiveFees) {
+            $minuteKey = now()->format('YmdHi');
+            $logKey = "live_fees_diag:{$trip->id}:{$minuteKey}";
+
+            if (Cache::add($logKey, true, now()->addMinute())) {
+                Log::info('live_fees_diagnostics', [
+                    'trip_id' => $trip->id,
+                    'trip_ref_id' => $trip->ref_id,
+                    'driver_id' => auth('api')->id(),
+                    'zone_id' => $trip->zone_id,
+                    'vehicle_category_id' => $trip->vehicle_category_id,
+                    'waiting_fee_per_min' => (double)$waitingFeePerMin,
+                    'grace_period_minutes' => (double)$grace_period,
+                    'waiting_time_billable' => (double)$waiting_time_billable,
+                    'waiting_fee' => (double)$waiting_fee,
+                    'driver_arrives_at' => $trip->time->driver_arrives_at,
+                    'ongoing_at' => $trip->tripStatus?->ongoing,
+                ]);
+            }
+        }
+
+        return response()->json(responseFormatter(DEFAULT_200, [
+            'waiting_time'        => round($waiting_time_billable, 2),
+            'waiting_fee'         => $waiting_fee,
+            'idle_time'           => round($idle_time_billable, 2),
+            'idle_fee'            => $idle_fee,
+            'delay_fee'           => $delay_fee,
+            'grace_period_minutes'=> $grace_period,
+            'waiting_fee_per_min' => (double)$waitingFeePerMin,
+            'driver_arrives_at'   => $trip->time->driver_arrives_at,
+        ]));
     }
 
     public function arrivalTime(Request $request)

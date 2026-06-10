@@ -20,6 +20,7 @@ class DriverForfaitSubscription extends Model
         'previous_expires_at',
         'starts_at',
         'expires_at',
+        'expiry_notified_at',
     ];
 
     protected $casts = [
@@ -30,6 +31,7 @@ class DriverForfaitSubscription extends Model
         'previous_expires_at' => 'datetime',
         'starts_at' => 'datetime',
         'expires_at' => 'datetime',
+        'expiry_notified_at' => 'datetime',
     ];
 
     protected static function newFactory()

@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Modules\AdminModule\Entities\AdminNotification;
 use Modules\TransactionManagement\Traits\TransactionTrait;
 use Modules\UserManagement\Service\Interfaces\UserAccountServiceInterface;
 use Modules\UserManagement\Service\Interfaces\WithdrawMethodServiceInterface;
@@ -110,6 +111,12 @@ class WithdrawController extends Controller
             $attributes['driver_note'] = $request->note;
         }
         $attribute = $this->withdrawRequestService->create(data: $attributes);
+        AdminNotification::query()->create([
+            'model' => 'withdraw_request',
+            'model_id' => $attribute->id,
+            'message' => 'new_driver_withdraw_request',
+            'is_seen' => 0,
+        ]);
         if ($account?->payable_balance == 0){
             $this->withdrawRequestWithoutAdjustTransaction($user, $request->amount, $attribute);
         }

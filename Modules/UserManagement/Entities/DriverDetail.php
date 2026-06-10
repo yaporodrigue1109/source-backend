@@ -34,6 +34,12 @@ class DriverDetail extends Model
         'forfait_categories',
         'forfait_started_at',
         'forfait_expires_at',
+        'branding_enabled',
+        'branding_months',
+        'branding_monthly_amount',
+        'branding_total_amount',
+        'branding_started_at',
+        'branding_expires_at',
         'created_at',
         'updated_at',
     ];
@@ -49,6 +55,12 @@ class DriverDetail extends Model
         'forfait_categories' => 'array',
         'forfait_started_at' => 'datetime',
         'forfait_expires_at' => 'datetime',
+        'branding_enabled' => 'boolean',
+        'branding_months' => 'integer',
+        'branding_monthly_amount' => 'float',
+        'branding_total_amount' => 'float',
+        'branding_started_at' => 'datetime',
+        'branding_expires_at' => 'datetime',
         'partner_vehicle_count' => 'integer',
     ];
 

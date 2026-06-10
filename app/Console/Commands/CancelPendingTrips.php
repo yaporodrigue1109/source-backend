@@ -55,7 +55,7 @@ class CancelPendingTrips extends Command
                         ];
 
                         foreach ($trip->tempNotifications as $tempNotification) {
-                            if ($tempNotification?->user->is_active) {
+                            if ($tempNotification?->user?->is_active) {
                                 sendDeviceNotification(
                                     fcm_token: $tempNotification->user?->fcm_token,
                                     title: translate(key: $notification['title'], locale: $tempNotification->user?->current_language_key),
@@ -70,7 +70,9 @@ class CancelPendingTrips extends Command
                                 );
                             }
 
-                            $reverbConnected && CustomerTripCancelledEvent::broadcast($tempNotification->user, $trip);
+                            if ($reverbConnected && $tempNotification?->user) {
+                                CustomerTripCancelledEvent::broadcast($tempNotification->user, $trip);
+                            }
                         }
 
                         TempTripNotification::where('trip_request_id', $trip->id)->delete();

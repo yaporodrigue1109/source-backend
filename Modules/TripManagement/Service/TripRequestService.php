@@ -881,12 +881,36 @@ class TripRequestService extends BaseService implements TripRequestServiceInterf
                 'description' => translate($push['description']),
                 'status' => $push['status'],
                 'ride_request_id' => $save_trip->id,
+                'trip_id' => $save_trip->id,
                 'type' => $save_trip->type,
                 'action' => $push['action']
             ];
             $notify = [];
             foreach ($find_drivers as $key => $value) {
-                broadcast(new RideRequestEvent(user: $value, data: $notification));
+                $driverId = $value->user?->id;
+                $channel = $driverId ? "private-customer-trip-request.$driverId" : null;
+                $event = $driverId ? "customer-trip-request.$driverId" : null;
+                $fcmToken = $value->user?->fcm_token;
+                $maskedToken = $fcmToken
+                    ? (strlen($fcmToken) > 18
+                        ? substr($fcmToken, 0, 12) . '...' . substr($fcmToken, -6)
+                        : $fcmToken)
+                    : null;
+
+                \Illuminate\Support\Facades\Log::info('[DISPATCH_TRACE][BEFORE_BROADCAST]', [
+                    'trip_id' => $save_trip->id,
+                    'driver_id' => $driverId,
+                    'channel' => $channel,
+                    'event' => $event,
+                    'has_fcm_token' => !empty($fcmToken),
+                    'fcm_token_masked' => $maskedToken,
+                    'action' => $notification['action'] ?? null,
+                    'status' => $notification['status'] ?? null,
+                ]);
+
+                if ($value->user) {
+                    broadcast(new RideRequestEvent(user: $value->user, data: $notification));
+                }
                 if ($value->user?->fcm_token) {
                     $notify[$key]['user_id'] = $value->user->id;
                     $notify[$key]['trip_request_id'] = $save_trip->id;
@@ -894,6 +918,12 @@ class TripRequestService extends BaseService implements TripRequestServiceInterf
             }
 
             if (!empty($notify)) {
+                \Illuminate\Support\Facades\Log::info('[DISPATCH_TRACE][FCM_JOB_DISPATCHED]', [
+                    'trip_id' => $save_trip->id,
+                    'target_driver_ids' => array_values(array_map(fn($item) => $item['user_id'] ?? null, $notify)),
+                    'driver_count' => count($notify),
+                    'queue' => 'high',
+                ]);
 
                 dispatch(new SendPushNotificationJob($notification, $find_drivers))->onQueue('high');
                 $this->tempTripNotificationService->create(['data' => $notify]);

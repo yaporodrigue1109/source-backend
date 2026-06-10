@@ -67,10 +67,31 @@
                                         </div>
                                     </div>
                                 </div>
+                                <div class="col-lg-6">
+                                    <div class="mb-3">
+                                        <h4 class="d-flex align-items-center gap-2 mb-1">
+                                            {{ translate('Waiting_fee') }}
+                                        </h4>
+                                        <p class="mb-0">
+                                            {{ translate('The grace period before waiting fees apply when the driver has arrived at pickup.') }}
+                                        </p>
+                                    </div>
+                                    <div class="p-lg-4 p-3 rounded bg-F6F6F6">
+                                        <label for="waiting_fee" class="mb-2">
+                                            {{ translate('start_count_waiting_fee_after') }} ({{ translate('min') }})
+                                            <span class="text-danger">*</span>
+                                            <i class="bi bi-info-circle-fill text-primary tooltip-icon" data-bs-toggle="tooltip"
+                                               data-bs-title="{{ translate('set_time_(in_minutes)_after_which_waiting_fees_begin_to_apply_once_driver_has_arrived_at_pickup.') }}"></i>
+                                        </label>
+                                        <div class="input-group_tooltip">
+                                            <input required type="number" min="0" class="form-control" placeholder="Ex: 3" id="waiting_fee" name="waiting_fee" value="{{$settings->firstWhere('key_name', 'waiting_fee')?->value ?? 0}}" tabindex="3">
+                                        </div>
+                                    </div>
+                                </div>
                                 <div class="col-12">
                                     <div class="btn--container justify-content-end">
-                                        <button type="reset" class="btn btn-secondary min-w-120 cmn_focus" tabindex="3">{{ translate('reset') }}</button>
-                                        <button type="submit" class="btn btn-primary min-w-120 cmn_focus" tabindex="4">{{ translate('save') }}</button>
+                                        <button type="reset" class="btn btn-secondary min-w-120 cmn_focus" tabindex="4">{{ translate('reset') }}</button>
+                                        <button type="submit" class="btn btn-primary min-w-120 cmn_focus" tabindex="5">{{ translate('save') }}</button>
                                     </div>
                                 </div>
                             </div>

@@ -95,6 +95,7 @@ Route::group(['prefix' => 'driver', 'middleware' => ['auth:api', 'maintenance_mo
             Route::post('match-otp', 'matchOtp');
             Route::post('track-location', 'trackLocation');
             Route::get('details/{ride_request_id}', 'rideDetails');
+            Route::get('live-fees', 'liveFees');
             Route::get('pending-ride-list', 'pendingRideList');
             Route::put('returned-parcel', 'returnedParcel');
             Route::get('overview', 'tripOverview');

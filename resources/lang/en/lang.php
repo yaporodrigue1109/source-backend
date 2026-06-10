@@ -3643,7 +3643,7 @@
   'please_try_again_after_' => 'Please try again after ',
   'Zone not found' => 'Zone not found',
   'New Parcel Request.' => 'New Parcel Request.',
-  '{totalAmount} is added to your wallet.' => ':totalAmount is added to your wallet.',
+  '{totalAmount} is added to your wallet.' => ':totalAmount est ajouté à votre portefeuille.',
   'Parcel returned successfully.' => 'Parcel returned successfully.',
   'New schedule trip request.' => 'New schedule trip request.',
   'Your identity image update request is approved.' => 'Your identity image update request is approved.',

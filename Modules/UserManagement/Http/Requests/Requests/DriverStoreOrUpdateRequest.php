@@ -15,11 +15,17 @@ class DriverStoreOrUpdateRequest extends FormRequest
     public function rules()
     {
         $id = $this->id;
+        $phoneRule = Rule::unique('users', 'phone')->where(function ($query) {
+            $query->where('user_type', DRIVER);
+        });
+        if (!empty($id)) {
+            $phoneRule->ignore($id);
+        }
         return [
             'first_name' => 'required',
             'last_name' => 'required',
             'email' => 'required|email|unique:users,email,' . $id,
-            'phone' => 'required|regex:/^([0-9\s\-\+\(\)]*)$/|min:8|max:17|unique:users,phone,' . $id,
+            'phone' => ['required', 'regex:/^([0-9\s\-\+\(\)]*)$/', 'min:8', 'max:17', $phoneRule],
             'password' => !is_null($this->password) ? 'required|min:8' : 'nullable',
             'confirm_password' => [
                 Rule::requiredIf(function (){

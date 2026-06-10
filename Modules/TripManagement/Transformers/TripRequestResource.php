@@ -4,10 +4,12 @@ namespace Modules\TripManagement\Transformers;
 
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Carbon\Carbon;
 use Modules\ParcelManagement\Transformers\InformationResource;
 use Modules\ParcelManagement\Transformers\UserResource;
 use Modules\PromotionManagement\Transformers\CouponResource;
 use Modules\PromotionManagement\Transformers\DiscountResource;
+use Modules\UserManagement\Entities\DriverDetail;
 use Modules\UserManagement\Transformers\CustomerResource;
 use Modules\UserManagement\Transformers\DriverResource;
 use Modules\VehicleManagement\Transformers\VehicleModelResource;
@@ -34,6 +36,25 @@ class TripRequestResource extends JsonResource
     public function toArray($request)
     {
         $fee = [];
+        $effectiveAdminCommission = 0.0;
+        if ($this->fee()->exists()) {
+            $effectiveAdminCommission = (double)$this->fee->admin_commission;
+            $driver = $this->relationLoaded('driver') ? $this->driver : null;
+            $driverDetails = $driver?->relationLoaded('driverDetails')
+                ? $driver?->driverDetails
+                : (($driver && $driver->id)
+                    ? DriverDetail::query()->where('user_id', $driver->id)->first()
+                    : null);
+
+            $forfaitActive = $driverDetails
+                && $driverDetails->pricing_mode === 'forfait'
+                && !is_null($driverDetails->forfait_expires_at)
+                && Carbon::parse($driverDetails->forfait_expires_at)->greaterThan(now());
+
+            if ($forfaitActive) {
+                $effectiveAdminCommission = 0.0;
+            }
+        }
         $trip_request = [
             'id' => $this->id,
             'ref_id' => $this->ref_id,
@@ -117,7 +138,7 @@ class TripRequestResource extends JsonResource
                 'cancellation_fee' => round((double)$this->fee->cancellation_fee, 2),
                 'cancelled_by' => $this->fee->cancelled_by,
                 'vat_tax' => round((double)$this->fee->vat_tax, 2),
-                'admin_commission' => round((double)$this->fee->admin_commission, 2),
+                'admin_commission' => round($effectiveAdminCommission, 2),
                 'tips' => round((double)$this->fee->tips, 2),
                 'distance_wise_fare' => $this->whenAppended('distance_wise_fare', $this->distance_wise_fare()),
             ];

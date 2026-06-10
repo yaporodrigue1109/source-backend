@@ -38,15 +38,15 @@ class RideRequestEvent implements ShouldBroadcast
      */
     public function broadcastOn()
     {
-        return new PrivateChannel("ride-request.{$this->user->id}");
+        return new PrivateChannel("customer-trip-request.{$this->user->id}");
     }
 
     public function broadcastAs()
     {
-        return "ride-request";
+        return "customer-trip-request.{$this->user->id}";
     }
 
-    public function boardcastWith()
+    public function broadcastWith()
     {
         return $this->data;
     }

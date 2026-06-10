@@ -47,8 +47,11 @@ trait CommonTrait
         $bid_on_fare = FareBidding::where('trip_request_id', $trip->id)->where('is_ignored', 0)->first();
         $current_status = $trip->current_status;
         $cancellation_fee = 0;
-        $waiting_fee = 0;
         $distance_in_km = 0;
+        $defaultFare = $fare?->defaultFare;
+        $waitingFeePerMin = $fare->waiting_fee_per_min > 0 ? $fare->waiting_fee_per_min : ($defaultFare?->waiting_fee_per_min ?? 0);
+        $idleFeePerMin = $fare->idle_fee_per_min > 0 ? $fare->idle_fee_per_min : ($defaultFare?->idle_fee_per_min ?? 0);
+        $delayFeePerMin = $fare->trip_delay_fee_per_min > 0 ? $fare->trip_delay_fee_per_min : ($defaultFare?->trip_delay_fee_per_min ?? 0);
 
         $drivingMode = $trip?->vehicleCategory?->type === 'motor_bike' ? 'TWO_WHEELER' : 'DRIVE';
         $drop_coordinate = [
@@ -129,14 +132,25 @@ trait CommonTrait
         $idle_fee_buffer = (double)get_cache('idle_fee') ?? 0;
         $idle_diff = $trip->time->idle_time - $idle_fee_buffer;
         $idle_time = max($idle_diff, 0);
-        $idle_fee = $idle_time * $fare->idle_fee_per_min;
+        $idle_fee = $idle_time * $idleFeePerMin;
 
         //        Delay time & fee calculation
         $delay_fee_buffer = (double)get_cache('delay_fee') ?? 0;
         $delay_diff = $actual_time - ($trip->time->estimated_time + $delay_fee_buffer + $trip->time->idle_time);
         $delay_time = max($delay_diff, 0);
-        $delay_fee = $delay_time * $fare->trip_delay_fee_per_min;
+        $delay_fee = $delay_time * $delayFeePerMin;
 
+        //        Waiting time & fee calculation (driver arrived at pickup → trip started, minus grace period)
+        $waiting_fee = 0;
+        $waiting_time_billable = 0;
+        if (!empty($trip->time->driver_arrives_at) && !empty($trip->tripStatus->ongoing)) {
+            $waiting_grace = (double)get_cache('waiting_fee') ?? 0;
+            $driver_arrived = Carbon::parse($trip->time->driver_arrives_at);
+            $trip_started_at = Carbon::parse($trip->tripStatus->ongoing);
+            $total_wait_min = max($driver_arrived->diffInMinutes($trip_started_at), 0);
+            $waiting_time_billable = max($total_wait_min - $waiting_grace, 0);
+            $waiting_fee = round($waiting_time_billable * $waitingFeePerMin, 2);
+        }
 
         $vat_percent = (double)get_cache('vat_percent') ?? 1;
         $final_fare_without_tax = ($actual_fare + $waiting_fee + $idle_fee + $cancellation_fee + $delay_fee);
@@ -150,6 +164,8 @@ trait CommonTrait
         $fee->idle_fee = round($idle_fee, 2);
         $time->delay_time = $delay_time;
         $fee->delay_fee = round($delay_fee, 2);
+        $time->waiting_time = $waiting_time_billable;
+        $fee->waiting_fee = $waiting_fee;
         $fee->save();
         $time->save();
 
