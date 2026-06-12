@@ -54,6 +54,8 @@ Route::get('add-payment-request', [PaymentRecordController::class, 'index']);
 Route::get('payment-success', [PaymentRecordController::class, 'success'])->name('payment-success');
 Route::get('payment-fail', [PaymentRecordController::class, 'fail'])->name('payment-fail');
 Route::get('payment-cancel', [PaymentRecordController::class, 'cancel'])->name('payment-cancel');
+Route::get('wave/success', [PaymentRecordController::class, 'success'])->name('wave-success');
+Route::get('wave/cancel', [PaymentRecordController::class, 'cancel'])->name('wave-cancel');
 Route::get('gateway-inactive', [PaymentRecordController::class, 'gatewayInactive'])->name('gateway-inactive');
 Route::get('/update-data-test', [DemoController::class, 'demo'])->name('demo');
 Route::get('sms-test', [DemoController::class, 'smsGatewayTest'])->name('sms-test');

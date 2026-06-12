@@ -185,6 +185,13 @@ class TripRequestController extends Controller
                     'customer_request_coordinates' => $customer_point,
                     'rise_request_count' => $riseRequestCount
                 ]);
+
+                if (!$request->filled('intermediate_addresses') && $request->filled('middle_addresses')) {
+                    $request->merge([
+                        'intermediate_addresses' => $request->input('middle_addresses'),
+                    ]);
+                }
+
                 $save_trip = $this->tripRequestService->createRideRequest(attributes: $request->all());
             }
 

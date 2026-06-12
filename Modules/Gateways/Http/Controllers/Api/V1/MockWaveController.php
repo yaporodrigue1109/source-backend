@@ -87,15 +87,19 @@ class MockWaveController extends Controller
             'payment_method' => 'required|in:wave,orange_money',
             'payment_number' => 'nullable|digits:10',
             'currency' => 'nullable|string|size:3',
-            'success_url' => 'nullable|url',
-            'error_url' => 'nullable|url',
-            'cancel_url' => 'nullable|url',
+            'success_url' => 'nullable|string|max:500',
+            'error_url' => 'nullable|string|max:500',
+            'cancel_url' => 'nullable|string|max:500',
         ], [
             'user_id.required' => 'le user du chauffeur est obligatoire',
             'amount.required' => 'le montant de la transaction est obligatoire',
             'amount.min' => 'le montant de la transaction doit etre au minimum 100',
             'payment_method.required' => 'le choix de la methode de paiement est obligatoire',
         ]);
+
+        $validator->after(function ($validator) use ($request) {
+            $this->validateRedirectUrls($validator, $request);
+        });
 
         if ($validator->fails()) {
             return response()->json(['status' => 'error', 'errors' => $validator->errors()], 400);
@@ -209,10 +213,14 @@ class MockWaveController extends Controller
             'user_id' => 'required|string',
             'amount' => 'required|numeric|gt:0',
             'currency' => 'nullable|string|size:3',
-            'success_url' => 'nullable|url',
-            'error_url' => 'nullable|url',
-            'cancel_url' => 'nullable|url',
+            'success_url' => 'nullable|string|max:500',
+            'error_url' => 'nullable|string|max:500',
+            'cancel_url' => 'nullable|string|max:500',
         ]);
+
+        $validator->after(function ($validator) use ($request) {
+            $this->validateRedirectUrls($validator, $request);
+        });
 
         if ($validator->fails()) {
             return response()->json(['status' => 'error', 'errors' => $validator->errors()], 400);
@@ -231,10 +239,17 @@ class MockWaveController extends Controller
 
         $amount = (float) $request->amount;
         $currency = strtoupper((string) ($request->input('currency') ?? 'XOF'));
-        $appUrl = rtrim((string) config('app.url', env('APP_URL', 'https://soutralyvtc.com')), '/');
+        $defaultSuccessUrl = rtrim((string) config('app.url', env('APP_URL', 'https://soutralyvtc.com')), '/') . '/wave/success';
+        $defaultErrorUrl = rtrim((string) config('app.url', env('APP_URL', 'https://soutralyvtc.com')), '/') . '/wave/cancel';
 
-        $successUrl = (string) ($request->input('success_url') ?: ($appUrl . '/wave/success'));
-        $errorFallbackUrl = (string) ($request->input('cancel_url') ?: ($appUrl . '/wave/cancel'));
+        $successUrl = $this->normalizeWaveRedirectUrl(
+            (string) $request->input('success_url', ''),
+            $defaultSuccessUrl
+        );
+        $errorFallbackUrl = $this->normalizeWaveRedirectUrl(
+            (string) $request->input('cancel_url', ''),
+            $defaultErrorUrl
+        );
         $errorUrl = (string) ($request->input('error_url') ?: $errorFallbackUrl);
 
         // Attach the user id in redirect URLs so webhook can recover payer context if Wave omits reference fields.
@@ -684,6 +699,39 @@ class MockWaveController extends Controller
         }
 
         return $rebuilt;
+    }
+
+    private function validateRedirectUrls($validator, Request $request): void
+    {
+        foreach (['success_url', 'error_url', 'cancel_url'] as $field) {
+            $url = (string) $request->input($field, '');
+            if ($url !== '' && !$this->isAllowedWaveRedirectUrl($url)) {
+                $validator->errors()->add($field, "The {$field} format is invalid.");
+            }
+        }
+    }
+
+    private function normalizeWaveRedirectUrl(string $url, string $fallback): string
+    {
+        if ($url === '') {
+            return $fallback;
+        }
+
+        if ($this->isAllowedWaveRedirectUrl($url)) {
+            return $url;
+        }
+
+        return $fallback;
+    }
+
+    private function isAllowedWaveRedirectUrl(string $url): bool
+    {
+        if ($url === '') {
+            return true;
+        }
+
+        return (bool) filter_var($url, FILTER_VALIDATE_URL)
+            && Str::startsWith(strtolower($url), 'https://');
     }
 
     private function extractQueryParamFromUrl(string $url, string $key): string

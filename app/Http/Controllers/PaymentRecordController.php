@@ -75,22 +75,66 @@ class PaymentRecordController extends Controller
 
     public function success()
     {
-        return response()->json(['message' => 'Payment succeeded'], 200);
+        return $this->renderAppRedirectPage(
+            title: 'Paiement réussi',
+            message: 'Le paiement a été validé. Vous allez être redirigé vers l’application.',
+            deepLink: 'soutralyvtc://payment-success'
+        );
     }
 
     public function fail()
     {
-        return response()->json(['message' => 'Payment failed'], 403);
+        return $this->renderAppRedirectPage(
+            title: 'Paiement échoué',
+            message: 'Le paiement a échoué. Vous allez être redirigé vers l’application.',
+            deepLink: 'soutralyvtc://payment-error'
+        );
     }
 
     public function cancel()
     {
-        return response()->json(['message' => 'Payment canceled'], 405);
+        return $this->renderAppRedirectPage(
+            title: 'Paiement annulé',
+            message: 'Le paiement a été annulé. Vous allez être redirigé vers l’application.',
+            deepLink: 'soutralyvtc://payment-error'
+        );
     }
 
     public function gatewayInactive()
     {
-        return response()->json(['message' => 'Gateway inactive'], 405);
+        return $this->renderAppRedirectPage(
+            title: 'Passerelle inactive',
+            message: 'Le service de paiement est indisponible pour le moment.',
+            deepLink: 'soutralyvtc://payment-error'
+        );
+    }
+
+    private function renderAppRedirectPage(string $title, string $message, string $deepLink)
+    {
+        $html = '<!DOCTYPE html>'
+            . '<html lang="fr">'
+            . '<head>'
+            . '<meta charset="utf-8">'
+            . '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            . '<title>' . e($title) . '</title>'
+            . '<style>'
+            . 'body{font-family:Arial,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;background:#f5f7fb;color:#17324d;}'
+            . '.card{max-width:520px;padding:28px 24px;background:#fff;border-radius:18px;box-shadow:0 10px 30px rgba(0,0,0,.08);text-align:center;}'
+            . 'h1{margin:0 0 12px;font-size:24px;}p{margin:0 0 18px;line-height:1.55;}a{display:inline-block;padding:12px 18px;border-radius:12px;background:#00a08d;color:#fff;text-decoration:none;font-weight:700;}'
+            . '</style>'
+            . '</head>'
+            . '<body>'
+            . '<div class="card">'
+            . '<h1>' . e($title) . '</h1>'
+            . '<p>' . e($message) . '</p>'
+            . '<p><a href="' . e($deepLink) . '">Ouvrir l’application</a></p>'
+            . '</div>'
+            . '<script>'
+            . 'setTimeout(function(){window.location.href=' . json_encode($deepLink) . ';}, 300);'
+            . '</script>'
+            . '</body></html>';
+
+        return response($html, 200)->header('Content-Type', 'text/html; charset=UTF-8');
     }
 
 }

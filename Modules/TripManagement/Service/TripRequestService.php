@@ -789,7 +789,7 @@ class TripRequestService extends BaseService implements TripRequestServiceInterf
                 }
             }
             $coordinates['intermediate_coordinates'] = $attributes['intermediate_coordinates'] ?? null;
-            $coordinates['intermediate_addresses'] = $attributes['intermediate_addresses'] ?? null;
+            $coordinates['intermediate_addresses'] = $attributes['intermediate_addresses'] ?? ($attributes['middle_addresses'] ?? null);
 
             $trip->coordinate()->create($coordinates);
             $trip->fee()->create();
@@ -2094,7 +2094,7 @@ class TripRequestService extends BaseService implements TripRequestServiceInterf
 
             }
             $coordinates['intermediate_coordinates'] = $attributes['intermediate_coordinates'] ?? null;
-            $coordinates['intermediate_addresses'] = $attributes['intermediate_addresses'] ?? null;
+            $coordinates['intermediate_addresses'] = $attributes['intermediate_addresses'] ?? ($attributes['middle_addresses'] ?? null);
 
             $trip->coordinate()->create($coordinates);
             $trip->fee()->create();
